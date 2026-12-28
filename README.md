@@ -39,8 +39,9 @@ the container can be thrown away without losing your repos.
 
    - `pi.env`: `PASEO_PASSWORD`, `RELAY_BASE_URL` (ends in `/v1`),
      `LITELLM_API_KEY`, `GITLAB_HOST`, `PI_UID`/`PI_GID` (`id -u`, `id -g`),
-     and `CF_ACCESS_CLIENT_ID`/`CF_ACCESS_CLIENT_SECRET` if your relay is
-     behind Cloudflare Access.
+     `PI_CODE` if your repos are not in `~/code` (absolute path, no `~`), and
+     `CF_ACCESS_CLIENT_ID`/`CF_ACCESS_CLIENT_SECRET` if your relay is behind
+     Cloudflare Access.
    - `models.json`: your relay URL and the model ids you want.
    - `mcp.json`: relay MCP mounts (`/tavily/mcp`, ...), or `{"mcpServers": {}}`.
    - `gitconfig`: your name and email.
@@ -51,8 +52,8 @@ the container can be thrown away without losing your repos.
    docker compose --env-file ~/.config/paseo-pi/pi.env up -d
    ```
 
-5. Open <http://127.0.0.1:6767>, sign in with `PASEO_PASSWORD`, register
-   `~/code/<repo>` as a project, pick `pi`, done.
+5. Open <http://127.0.0.1:6767>, sign in with `PASEO_PASSWORD`, register a repo
+   under `PI_CODE` (same path as on the host) as a project, pick `pi`, done.
 
 Authenticate GitLab once, interactively — the token stays in the container:
 

@@ -27,12 +27,14 @@ the container can be thrown away without losing your repos.
    mkdir -p ~/.local/state/paseo-pi/home/.pi/agent
    ```
 
-2. Copy the four example configs:
+2. Copy the example configs:
 
    ```bash
    cp pi.env.example   ~/.config/paseo-pi/pi.env && chmod 600 ~/.config/paseo-pi/pi.env
    cp gitconfig.example ~/.config/paseo-pi/gitconfig
-   cp models.json.example mcp.json.example settings.json.example ~/.config/paseo-pi/
+   cp models.json.example   ~/.config/paseo-pi/models.json
+   cp mcp.json.example      ~/.config/paseo-pi/mcp.json
+   cp settings.json.example ~/.config/paseo-pi/settings.json
    ```
 
 3. Edit them:

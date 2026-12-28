@@ -110,6 +110,14 @@ will fail the same way.
 | `gitconfig.example` | git identity + glab credential helper |
 | `ca/` | drop an internal CA PEM here |
 
+## Podman
+
+Rootless Podman users need the uid mapped 1:1, so run:
+
+```bash
+PODMAN_USERNS=keep-id podman-compose --env-file ~/.config/paseo-pi/pi.env up -d
+```
+
 ## License
 
 MIT

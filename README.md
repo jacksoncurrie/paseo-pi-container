@@ -125,10 +125,10 @@ relay has no MCP mounts, use `{"mcpServers": {}}`.
 
 ### Cloudflare Access
 
-Both `CF_ACCESS_*` keys set → the templates' header lines resolve; both empty →
-the headers are sent empty and the request is rejected by Cloudflare, so if
-your relay is not behind Access simply **delete the two `CF-Access-*` lines**
-from `models.json` and `mcp.json`.
+If your relay is behind Cloudflare Access, set both `CF_ACCESS_*` keys — the
+`${CF_ACCESS_*}` placeholders in `models.json` and `mcp.json` are resolved by
+pi from the container env. If it is not, **delete the two `CF-Access-*` lines**
+from both files.
 
 ### Internal CA
 

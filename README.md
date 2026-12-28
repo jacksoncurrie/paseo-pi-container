@@ -38,10 +38,9 @@ the container can be thrown away without losing your repos.
 3. Edit them:
 
    - `pi.env`: `PASEO_PASSWORD`, `RELAY_BASE_URL` (ends in `/v1`),
-     `LITELLM_API_KEY`, `GITLAB_HOST`, `PI_UID`/`PI_GID` (`id -u`, `id -g`),
-     `PI_CODE` if your repos are not in `~/code` (absolute path, no `~`), and
-     `CF_ACCESS_CLIENT_ID`/`CF_ACCESS_CLIENT_SECRET` if your relay is behind
-     Cloudflare Access.
+     `LITELLM_API_KEY`, `GITLAB_HOST`, `PI_CODE` if your repos are not in
+     `~/code` (absolute path, no `~`), and `CF_ACCESS_CLIENT_ID` /
+     `CF_ACCESS_CLIENT_SECRET` if your relay is behind Cloudflare Access.
    - `models.json`: your relay URL and the model ids you want.
    - `settings.json`: the model pi starts on (`defaultProvider`, `defaultModel`).
    - `mcp.json`: relay MCP mounts (`/tavily/mcp`, ...), or `{"mcpServers": {}}`.
@@ -84,8 +83,9 @@ will fail the same way.
 
 - **SELinux** hosts: add `:Z` to the two repo/home `volumes:` entries in
   `docker-compose.yml` (`getenforce` prints `Enforcing`).
-- **Linux only.** Docker Desktop on macOS runs in a VM, so the same-absolute-path
-  mount breaks and GitLab worktree checkouts will not line up.
+- **Linux uid ≠ 1000:** the container starts as root and drops to `paseo`
+  (uid 1000) itself, so files it writes are owned by uid 1000 on the host. Add
+  `user: "$(id -u):$(id -g)"` to the service if that isn't you.
 - **No SSH.** Auth is HTTPS + token via `glab auth git-credential`, wired up in
   `gitconfig`. `origin` must be the GitLab remote — Paseo infers the forge from it.
 - **Internal CA:** drop the PEM in `ca/`, add `CA_CERT_FILE=your-ca.crt` to
@@ -104,7 +104,7 @@ will fail the same way.
 | Path | What |
 |---|---|
 | `Dockerfile` | Paseo image + `glab` + `pi`, optionally an internal CA |
-| `docker-compose.yml` | one service: mounts, port, env, `user` |
+| `docker-compose.yml` | one service: mounts, port, env |
 | `pi.env.example` | env keys (secrets live in `~/.config/paseo-pi/`, never here) |
 | `models.json.example` | pi provider for the relay |
 | `mcp.json.example` | pi MCP servers via the relay's per-server mounts |
@@ -121,7 +121,8 @@ Rootless Podman maps user ids differently from Docker, so run compose with
 PODMAN_USERNS=keep-id podman-compose --env-file ~/.config/paseo-pi/pi.env up -d
 ```
 
-Everything else (the compose file, `pi.env`, the mounts) is the same.
+Podman machine on macOS needs the same `keep-id`; everything else (the
+compose file, `pi.env`, the mounts) is the same.
 
 ## License
 

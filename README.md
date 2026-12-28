@@ -32,7 +32,7 @@ the container can be thrown away without losing your repos.
    ```bash
    cp pi.env.example   ~/.config/paseo-pi/pi.env && chmod 600 ~/.config/paseo-pi/pi.env
    cp gitconfig.example ~/.config/paseo-pi/gitconfig
-   cp models.json.example mcp.json.example ~/.config/paseo-pi/
+   cp models.json.example mcp.json.example settings.json.example ~/.config/paseo-pi/
    ```
 
 3. Edit them:
@@ -43,6 +43,7 @@ the container can be thrown away without losing your repos.
      `CF_ACCESS_CLIENT_ID`/`CF_ACCESS_CLIENT_SECRET` if your relay is behind
      Cloudflare Access.
    - `models.json`: your relay URL and the model ids you want.
+   - `settings.json`: the model pi starts on (`defaultProvider`, `defaultModel`).
    - `mcp.json`: relay MCP mounts (`/tavily/mcp`, ...), or `{"mcpServers": {}}`.
    - `gitconfig`: your name and email.
 
@@ -107,6 +108,7 @@ will fail the same way.
 | `pi.env.example` | env keys (secrets live in `~/.config/paseo-pi/`, never here) |
 | `models.json.example` | pi provider for the relay |
 | `mcp.json.example` | pi MCP servers via the relay's per-server mounts |
+| `settings.json.example` | pi startup model (`defaultProvider` / `defaultModel`) |
 | `gitconfig.example` | git identity + glab credential helper |
 | `ca/` | drop an internal CA PEM here |
 

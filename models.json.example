@@ -14,22 +14,33 @@
       },
       "models": [
         {
+          "id": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+          "name": "DeepSeek V4.1 Flash",
+          "reasoning": true,
+          "input": [
+            "text"
+          ],
+          "contextWindow": 1048576,
+          "maxTokens": 32768
+        },
+        {
           "id": "moonshotai/Kimi-K3.1-Pro",
           "name": "Kimi K3.1 Pro",
           "reasoning": true,
           "input": [
             "text"
           ],
-          "contextWindow": 128000,
+          "contextWindow": 262144,
           "maxTokens": 32768
         },
         {
-          "id": "zai-org/GLM-5.3-Flash",
-          "name": "GLM 5.3 Flash",
+          "id": "Qwen/Qwen4-35B-A3B",
+          "name": "Qwen4 35B A3B",
+          "reasoning": true,
           "input": [
             "text"
           ],
-          "contextWindow": 128000,
+          "contextWindow": 1048576,
           "maxTokens": 32768
         }
       ]

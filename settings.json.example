@@ -1,0 +1,5 @@
+{
+  "$schema": "https://pi.dev/schemas/settings.schema.json",
+  "defaultProvider": "relay",
+  "defaultModel": "deepseek-ai/DeepSeek-V4.1-Flash-1214"
+}

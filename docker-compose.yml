@@ -18,4 +18,5 @@ services:
       - "${PI_CODE:-${HOME}/code}:${PI_CODE:-${HOME}/code}"
       - "${PI_CONFIG:-${HOME}/.config/paseo-pi}/models.json:/home/paseo/.pi/agent/models.json:ro"
       - "${PI_CONFIG:-${HOME}/.config/paseo-pi}/mcp.json:/home/paseo/.pi/agent/mcp.json:ro"
+      - "${PI_CONFIG:-${HOME}/.config/paseo-pi}/settings.json:/home/paseo/.pi/agent/settings.json:ro"
       - "${PI_CONFIG:-${HOME}/.config/paseo-pi}/gitconfig:/home/paseo/.gitconfig:ro"

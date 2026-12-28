@@ -1,0 +1,16 @@
+services:
+  paseo:
+    build: .
+    image: ${PI_IMAGE:-paseo-pi}
+    container_name: ${PI_NAME:-paseo}
+    user: "${PI_UID:-1000}:${PI_GID:-1000}"
+    env_file:
+      - "${PI_ENV:-${HOME}/.config/paseo-pi/pi.env}
+    ports:
+      - "127.0.0.1:${PI_PORT:-6767}:6767"
+    volumes:
+      - "${PI_HOME:-${HOME}/.local/state/paseo-pi/home}:/home/paseo"
+      - "${PI_CODE:-${HOME}/code}:${PI_CODE:-${HOME}/code}"
+      - "${PI_CONFIG:-${HOME}/.config/paseo-pi}/models.json:/home/paseo/.pi/agent/models.json:ro"
+      - "${PI_CONFIG:-${HOME}/.config/paseo-pi}/mcp.json:/home/paseo/.pi/agent/mcp.json:ro"
+      - "${PI_CONFIG:-${HOME}/.config/paseo-pi}/gitconfig:/home/paseo/.gitconfig:ro"

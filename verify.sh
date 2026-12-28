@@ -3,10 +3,11 @@
 set -uo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+cd "$SCRIPT_DIR"
 
-PI_NAME=${PI_NAME:-paseo}
 PI_ENV=${PI_ENV:-$HOME/.config/paseo-pi/pi.env}
 PI_PORT=${PI_PORT:-6767}
+COMPOSE=${COMPOSE:-"docker compose"}
 
 pass=0 fail=0 skip=0
 
@@ -15,36 +16,25 @@ bad()   { fail=$((fail+1)); printf '  FAIL  %s\n' "$1"; if [ -n "${2:-}" ]; then
 skipc() { skip=$((skip+1)); printf '  skip  %s\n' "$1"; }
 section() { printf '\n%s\n' "$1"; }
 
-if [ -z "${PI_RUNTIME:-}" ]; then
-  if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then PI_RUNTIME=docker
-  elif command -v podman >/dev/null 2>&1; then PI_RUNTIME=podman
-  else printf 'no container runtime found (docker or podman, or set PI_RUNTIME)\n' >&2; exit 2
-  fi
-fi
-command -v "$PI_RUNTIME" >/dev/null 2>&1 || { printf "runtime '$PI_RUNTIME' not found\n" >&2; exit 2; }
 [ -f "$PI_ENV" ] || { printf 'missing %s\n' "$PI_ENV" >&2; exit 2; }
 set -a
 # shellcheck disable=SC1090
 . "$PI_ENV"
 set +a
+PI_PORT=${PI_PORT:-6767}
 
-in_container() { "$PI_RUNTIME" exec "$PI_NAME" "$@"; }
+in_container() { $COMPOSE --env-file "$PI_ENV" exec -T paseo "$@"; }
 
 section "Container"
-if [ "$("$PI_RUNTIME" inspect --format '{{.State.Running}}' "$PI_NAME" 2>/dev/null || true)" = "true" ]; then
-  ok "container $PI_NAME is running"
+if [ -n "$($COMPOSE --env-file "$PI_ENV" ps --status running -q paseo 2>/dev/null)" ]; then
+  ok "container paseo is running"
 else
-  bad "container $PI_NAME is not running" "run ./run.sh"
+  bad "container paseo is not running" "docker compose --env-file $PI_ENV up -d --build"
 fi
 
 section "Daemon and web UI"
 http_code() {
-  local url=$1
-  if command -v curl >/dev/null 2>&1; then
-    curl -sS -o /dev/null -w '%{http_code}' --max-time 5 "$url" 2>/dev/null || true
-  else
-    in_container curl -sS -o /dev/null -w '%{http_code}' --max-time 5 "${url/127.0.0.1:$PI_PORT/127.0.0.1:6767}" 2>/dev/null || true
-  fi
+  curl -sS -o /dev/null -w '%{http_code}' --max-time 5 "$1" 2>/dev/null || true
 }
 code=$(http_code "http://127.0.0.1:${PI_PORT}/api/health")
 [ "$code" = "200" ] && ok "daemon health 200 on 127.0.0.1:${PI_PORT}" || bad "daemon health" "got '$code'"
@@ -53,31 +43,27 @@ code=$(http_code "http://127.0.0.1:${PI_PORT}/")
 
 section "pi"
 pi_ver=$(in_container pi --version 2>/dev/null | sed -n 1p || true)
-if [ -n "$pi_ver" ]; then ok "pi $pi_ver installed"; else bad "pi --version" "$PI_RUNTIME exec $PI_NAME pi --version"; fi
-if in_container sh -c 'test -s /home/paseo/.pi/agent/models.json'; then
-  if in_container sh -c 'grep -q LITELLM_API_KEY /home/paseo/.pi/agent/models.json'; then
-    ok "models.json uses the env placeholder (no secret on disk)"
-  else
-    bad "models.json has no LITELLM_API_KEY placeholder" "check templates/models.json.in"
-  fi
+if [ -n "$pi_ver" ]; then ok "pi $pi_ver installed"; else bad "pi --version" "docker compose exec paseo pi --version"; fi
+if in_container sh -c 'test -s /home/paseo/.pi/agent/models.json && test -s /home/paseo/.pi/agent/mcp.json'; then
+  ok "models.json and mcp.json mounted"
 else
-  bad "models.json missing in the container" "re-run ./run.sh"
+  bad "pi config missing in the container" "copy models.json.example and mcp.json.example to ~/.config/paseo-pi/"
 fi
 
 section "git identity"
-gnm=$(in_container git config --global user.name 2>/dev/null || true)
-gem=$(in_container git config --global user.email 2>/dev/null || true)
-[ -n "$gnm" ] && ok "user.name set" || bad "user.name empty" "set PI_GIT_NAME in $PI_ENV and re-run ./run.sh"
-[ -n "$gem" ] && ok "user.email set" || bad "user.email empty" "set PI_GIT_EMAIL in $PI_ENV and re-run ./run.sh"
+gnm=$(in_container git config user.name 2>/dev/null || true)
+gem=$(in_container git config user.email 2>/dev/null || true)
+[ -n "$gnm" ] && ok "user.name set" || bad "user.name empty" "edit ~/.config/paseo-pi/gitconfig"
+[ -n "$gem" ] && ok "user.email set" || bad "user.email empty" "edit ~/.config/paseo-pi/gitconfig"
 
 section "GitLab over HTTPS, no TTY"
 if [ -n "${GITLAB_HOST:-}" ]; then
-  helper=$(in_container git config --global --get "credential.https://${GITLAB_HOST}.helper" 2>/dev/null || true)
-  if [ -n "$helper" ]; then ok "credential helper configured for $GITLAB_HOST"; else bad "no credential helper for $GITLAB_HOST" "re-run ./run.sh"; fi
+  helper=$(in_container git config --get "credential.https://${GITLAB_HOST}.helper" 2>/dev/null || true)
+  if [ -n "$helper" ]; then ok "credential helper configured for $GITLAB_HOST"; else bad "no credential helper for $GITLAB_HOST" "see gitconfig.example"; fi
   if in_container glab auth status --hostname "$GITLAB_HOST" >/dev/null 2>&1; then
     ok "glab authenticated to $GITLAB_HOST"
   else
-    bad "glab not authenticated to $GITLAB_HOST" "$PI_RUNTIME exec -it $PI_NAME glab auth login --hostname $GITLAB_HOST"
+    bad "glab not authenticated to $GITLAB_HOST" "docker compose exec paseo glab auth login --hostname $GITLAB_HOST"
   fi
   if [ -n "${PI_TEST_REPO:-}" ]; then
     # GIT_TERMINAL_PROMPT=0 is stricter than having no TTY: the helper must

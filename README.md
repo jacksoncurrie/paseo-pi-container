@@ -39,7 +39,8 @@ the container can be thrown away without losing your repos.
 
 3. Edit them:
 
-   - `pi.env`: `PASEO_PASSWORD`, `RELAY_BASE_URL` (ends in `/v1`),
+   - `pi.env`: `PASEO_PASSWORD` (generate: `openssl rand -hex 32`),
+     `RELAY_BASE_URL` (ends in `/v1`),
      `LITELLM_API_KEY`, `GITLAB_HOST`, `PI_CODE` if your repos are not in
      `~/code` (absolute path, no `~`), and `CF_ACCESS_CLIENT_ID` /
      `CF_ACCESS_CLIENT_SECRET` if your relay is behind Cloudflare Access.

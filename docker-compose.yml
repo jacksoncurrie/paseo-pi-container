@@ -1,6 +1,11 @@
 services:
   paseo:
-    build: .
+    build:
+      context: .
+      args:
+        PASEO_VERSION: ${PASEO_VERSION:-v0.22.4}
+        PI_VERSION: ${PI_VERSION:-1.12.0}
+        CA_CERT_FILE: ${CA_CERT_FILE:-}
     image: ${PI_IMAGE:-paseo-pi}
     container_name: ${PI_NAME:-paseo}
     user: "${PI_UID:-1000}:${PI_GID:-1000}"

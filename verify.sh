@@ -29,7 +29,7 @@ section "Container"
 if [ -n "$($COMPOSE --env-file "$PI_ENV" ps --status running -q paseo 2>/dev/null)" ]; then
   ok "container paseo is running"
 else
-  bad "container paseo is not running" "docker compose --env-file $PI_ENV up -d --build"
+  bad "container paseo is not running" "docker compose --env-file $PI_ENV up -d"
 fi
 
 section "Daemon and web UI"

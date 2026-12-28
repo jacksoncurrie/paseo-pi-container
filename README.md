@@ -43,8 +43,11 @@ $EDITOR ~/.config/paseo-pi/pi.env          # PASEO_PASSWORD, RELAY_BASE_URL, LIT
 $EDITOR ~/.config/paseo-pi/models.json     # put your relay URL + model ids in
 $EDITOR ~/.config/paseo-pi/gitconfig       # your name and email
 
-docker compose --env-file ~/.config/paseo-pi/pi.env up -d --build
+docker compose --env-file ~/.config/paseo-pi/pi.env up -d
 ```
+
+First run builds the image (compose does it, no separate build step). After
+editing the `Dockerfile`, add `--build` to force a rebuild.
 
 Open <http://127.0.0.1:6767> and sign in with `PASEO_PASSWORD`.
 
@@ -60,8 +63,7 @@ Then run the acceptance checks:
 ./verify.sh
 ```
 
-Day to day: `docker compose --env-file ~/.config/paseo-pi/pi.env up -d`
-(recreates the container when config changed), `... logs -f paseo`,
+Day to day: `docker compose --env-file ~/.config/paseo-pi/pi.env logs -f paseo`,
 `... down`. State in `$PI_HOME` survives.
 
 ## Layout
@@ -75,7 +77,7 @@ Day to day: `docker compose --env-file ~/.config/paseo-pi/pi.env up -d`
 | `models.json.example` | pi provider for the relay (copy, edit URL + models) |
 | `mcp.json.example` | pi MCP servers via the relay's per-server mounts |
 | `gitconfig.example` | git identity + `glab auth git-credential` helper |
-| `ca/.gitkeep` | drop an internal CA PEM here for `--build-arg CA_CERT_FILE=...` |
+| `ca/.gitkeep` | drop an internal CA PEM here and rebuild with `CA_CERT_FILE=` in the env |
 | `.dockerignore` | keeps `.git` out of the build context |
 | `.gitignore` | keeps `*.env`, keys, `secrets/`, `hosts.yml`, `config.yml`, `ca/*.crt` out of git |
 
@@ -102,8 +104,8 @@ Values may be quoted.
 Other overrides read from the environment or `pi.env`: `PI_NAME` (`paseo`),
 `PI_IMAGE` (`paseo-pi`), `PI_HOME` (`~/.local/state/paseo-pi/home`), `PI_CODE`
 (`~/code`), `PI_CONFIG` (`~/.config/paseo-pi`), `PI_ENV`
-(`~/.config/paseo-pi/pi.env`). Build args: `PASEO_VERSION`, `PI_VERSION`,
-`CA_CERT_FILE`.
+(`~/.config/paseo-pi/pi.env`). Build args come from the environment: `PASEO_VERSION`, `PI_VERSION`,
+`CA_CERT_FILE` (then `docker compose ... up -d --build`).
 
 ### `models.json`
 
@@ -132,8 +134,8 @@ from both files.
 
 ### Internal CA
 
-Put the PEM in `ca/` and build with `CA_CERT_FILE=your-ca.crt` (env var or
-`docker compose build --build-arg`). The certificate goes into the OS trust
+Put the PEM in `ca/` and rebuild with `CA_CERT_FILE=your-ca.crt` in the
+environment (compose passes it as a build arg). The certificate goes into the OS trust
 store, which git, glab (Go) and Node read. If your Node version is older than
 the one that reads the OS store, also set
 `NODE_EXTRA_CA_CERTS=/usr/local/share/ca-certificates/internal-ca.crt` in
@@ -144,8 +146,8 @@ the one that reads the OS store, also set
 Design choices that differ from the obvious approach, why, and what would
 reverse them.
 
-- **Compose file, no wrapper script.** `docker compose up -d --build` is the
-  run command; rendering, building, idempotency and logging are compose's job.
+- **Compose file, no wrapper script.** `docker compose up -d` is the run
+  command; building, idempotency and logging are compose's job.
   Revert if a real pre-start step appears that compose cannot express.
 - **Config files are edited in place, not rendered from templates.** `baseUrl`
   and MCP URLs are plain values you set once; `${VAR}` placeholders resolve
@@ -218,8 +220,9 @@ reverse them.
   `docker compose up -d`.
 - **Relay 401** — wrong or expired virtual key.
 - **`docker compose` cannot find the env file** — pass
-  `--env-file ~/.config/paseo-pi/pi.env` on every compose command, or copy it
-  to `.env` in the repo (never commit it).
+  `--env-file ~/.config/paseo-pi/pi.env` on every compose command. Alternatively
+  put the same values in `.env` next to `docker-compose.yml` (gitignored) and
+  drop the flag.
 - **pi reports MCP server errors** — check the mount exists on your relay
   (`/<name>/mcp`), then remove the entries you do not use from `mcp.json` and
   restart (`docker compose up -d`).

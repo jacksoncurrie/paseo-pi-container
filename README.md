@@ -52,8 +52,10 @@ the container can be thrown away without losing your repos.
    docker compose --env-file ~/.config/paseo-pi/pi.env up -d
    ```
 
-5. Open <http://127.0.0.1:6767>, sign in with `PASEO_PASSWORD`, register a repo
-   under `PI_CODE` (same path as on the host) as a project, pick `pi`, done.
+5. Open <http://127.0.0.1:6767> and connect to the daemon: **Direct connection**
+   → host `127.0.0.1`, port `6767`, password `PASEO_PASSWORD`, SSL off. Then
+   register a repo under `PI_CODE` (same path as on the host) as a project, pick
+   `pi`, done.
 
 Authenticate GitLab once, interactively — the token stays in the container:
 

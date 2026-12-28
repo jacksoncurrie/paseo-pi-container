@@ -84,7 +84,7 @@ that takes docker flags (`nerdctl`, `podman-remote`, ...).
 | `templates/models.json.in` | pi provider for the relay |
 | `templates/mcp.json.in` | pi MCP servers via the relay's per-server mounts |
 | `ca/.gitkeep` | drop an internal CA PEM here for `--build-arg CA_CERT_FILE=...` |
-| `.containerignore` | keeps `.git` out of the build context |
+| `.dockerignore` | keeps `.git` out of the build context |
 | `.gitignore` | keeps `*.env`, keys, `secrets/`, `hosts.yml`, `config.yml`, `ca/*.crt` out of git |
 
 ## Configuration

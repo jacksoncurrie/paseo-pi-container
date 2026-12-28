@@ -112,11 +112,14 @@ will fail the same way.
 
 ## Podman
 
-Rootless Podman users need the uid mapped 1:1, so run:
+Rootless Podman maps user ids differently from Docker, so run compose with
+`keep-id`:
 
 ```bash
 PODMAN_USERNS=keep-id podman-compose --env-file ~/.config/paseo-pi/pi.env up -d
 ```
+
+Everything else (the compose file, `pi.env`, the mounts) is the same.
 
 ## License
 

@@ -1,0 +1,34 @@
+{
+  "$schema": "https://pi.dev/schemas/models.schema.json",
+  "providers": {
+    "relay": {
+      "name": "Relay",
+      "baseUrl": "@RELAY_BASE_URL@",
+      "api": "openai-completions",
+      "apiKey": "${LITELLM_API_KEY}",
+      "authHeader": true,
+      "headers": {
+@CF_HEADERS@
+        "x-litellm-tags": "paseo-pi"
+      },
+      "models": [
+        {
+          "id": "moonshotai/Kimi-K3.1-Pro",
+          "name": "Kimi K3.1 Pro",
+          "reasoning": true,
+          "input": ["text"],
+          "contextWindow": 128000,
+          "maxTokens": 32768
+        },
+        {
+          "id": "zai-org/GLM-5.3-Flash",
+          "name": "GLM 5.3 Flash",
+          "reasoning": false,
+          "input": ["text"],
+          "contextWindow": 128000,
+          "maxTokens": 32768
+        }
+      ]
+    }
+  }
+}

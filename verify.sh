@@ -15,17 +15,23 @@ bad()   { fail=$((fail+1)); printf '  FAIL  %s\n' "$1"; if [ -n "${2:-}" ]; then
 skipc() { skip=$((skip+1)); printf '  skip  %s\n' "$1"; }
 section() { printf '\n%s\n' "$1"; }
 
-command -v docker >/dev/null 2>&1 || { printf 'docker not found\n' >&2; exit 2; }
+if [ -z "${PI_RUNTIME:-}" ]; then
+  if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then PI_RUNTIME=docker
+  elif command -v podman >/dev/null 2>&1; then PI_RUNTIME=podman
+  else printf 'no container runtime found (docker or podman, or set PI_RUNTIME)\n' >&2; exit 2
+  fi
+fi
+command -v "$PI_RUNTIME" >/dev/null 2>&1 || { printf "runtime '$PI_RUNTIME' not found\n" >&2; exit 2; }
 [ -f "$PI_ENV" ] || { printf 'missing %s\n' "$PI_ENV" >&2; exit 2; }
 set -a
 # shellcheck disable=SC1090
 . "$PI_ENV"
 set +a
 
-in_container() { docker exec "$PI_NAME" "$@"; }
+in_container() { "$PI_RUNTIME" exec "$PI_NAME" "$@"; }
 
 section "Container"
-if [ "$(docker inspect --format '{{.State.Running}}' "$PI_NAME" 2>/dev/null || true)" = "true" ]; then
+if [ "$("$PI_RUNTIME" inspect --format '{{.State.Running}}' "$PI_NAME" 2>/dev/null || true)" = "true" ]; then
   ok "container $PI_NAME is running"
 else
   bad "container $PI_NAME is not running" "run ./run.sh"
@@ -47,7 +53,7 @@ code=$(http_code "http://127.0.0.1:${PI_PORT}/")
 
 section "pi"
 pi_ver=$(in_container pi --version 2>/dev/null | sed -n 1p || true)
-if [ -n "$pi_ver" ]; then ok "pi $pi_ver installed"; else bad "pi --version" "docker exec $PI_NAME pi --version"; fi
+if [ -n "$pi_ver" ]; then ok "pi $pi_ver installed"; else bad "pi --version" "$PI_RUNTIME exec $PI_NAME pi --version"; fi
 if in_container sh -c 'test -s /home/paseo/.pi/agent/models.json'; then
   if in_container sh -c 'grep -q LITELLM_API_KEY /home/paseo/.pi/agent/models.json'; then
     ok "models.json uses the env placeholder (no secret on disk)"
@@ -71,7 +77,7 @@ if [ -n "${GITLAB_HOST:-}" ]; then
   if in_container glab auth status --hostname "$GITLAB_HOST" >/dev/null 2>&1; then
     ok "glab authenticated to $GITLAB_HOST"
   else
-    bad "glab not authenticated to $GITLAB_HOST" "docker exec -it $PI_NAME glab auth login --hostname $GITLAB_HOST"
+    bad "glab not authenticated to $GITLAB_HOST" "$PI_RUNTIME exec -it $PI_NAME glab auth login --hostname $GITLAB_HOST"
   fi
   if [ -n "${PI_TEST_REPO:-}" ]; then
     # GIT_TERMINAL_PROMPT=0 is stricter than having no TTY: the helper must

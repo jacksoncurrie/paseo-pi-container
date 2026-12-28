@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Usage: ./run.sh [--build] [--help]
-# Overrides: PI_NAME PI_IMAGE PI_HOME PI_ENV PI_CODE PI_PORT
+# Overrides: PI_RUNTIME PI_NAME PI_IMAGE PI_HOME PI_ENV PI_CODE PI_PORT
 set -euo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -25,7 +25,17 @@ done
 
 mtime_of() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || echo 0; }
 
-command -v docker >/dev/null || die "docker is not installed"
+# Any OCI CLI that takes docker run flags (docker, podman, nerdctl) works.
+if [ -z "${PI_RUNTIME:-}" ]; then
+  if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+    PI_RUNTIME=docker
+  elif command -v podman >/dev/null 2>&1; then
+    PI_RUNTIME=podman
+  else
+    die "no container runtime found; install docker or podman, or set PI_RUNTIME"
+  fi
+fi
+command -v "$PI_RUNTIME" >/dev/null 2>&1 || die "runtime '$PI_RUNTIME' not found in PATH"
 
 [ -f "$PI_ENV" ] || die "missing $PI_ENV (copy pi.env.example there, chmod 600, fill it in)"
 perm=$(stat -c '%a' "$PI_ENV" 2>/dev/null || stat -f '%Lp' "$PI_ENV" 2>/dev/null || echo unknown)
@@ -111,28 +121,41 @@ render_config
 if [ "${PI_RENDER_ONLY:-0}" = "1" ]; then exit 0; fi
 
 need_build=0
-if ! docker image inspect "$PI_IMAGE" >/dev/null 2>&1; then
+if ! "$PI_RUNTIME" image inspect "$PI_IMAGE" >/dev/null 2>&1; then
   need_build=1
 elif [ "$FORCE_BUILD" = "1" ]; then
   need_build=1
 else
-  img_created=$(docker image inspect --format '{{.Created}}' "$PI_IMAGE" 2>/dev/null || true)
+  img_created=$("$PI_RUNTIME" image inspect --format '{{.Created}}' "$PI_IMAGE" 2>/dev/null || true)
   img_ts=0
   [ -n "$img_created" ] && img_ts=$(date -d "$img_created" +%s 2>/dev/null || echo 0)
-  if [ "$img_ts" != "0" ] && [ "$(mtime_of "$SCRIPT_DIR/Containerfile")" -gt "$img_ts" ]; then
+  if [ "$img_ts" != "0" ] && [ "$(mtime_of "$SCRIPT_DIR/Dockerfile")" -gt "$img_ts" ]; then
     need_build=1
   fi
 fi
 
 if [ "$need_build" = "1" ]; then
   printf 'Building %s...\n' "$PI_IMAGE"
-  docker build \
+  "$PI_RUNTIME" build \
     --tag "$PI_IMAGE" \
     --build-arg "CA_CERT_FILE=${CA_CERT_FILE:-}" \
     --build-arg "PI_VERSION=${PI_VERSION:-1.12.0}" \
     --build-arg "PASEO_VERSION=${PASEO_VERSION:-v0.22.4}" \
-    --file "$SCRIPT_DIR/Containerfile" \
+    --file "$SCRIPT_DIR/Dockerfile" \
     "$SCRIPT_DIR"
+fi
+
+# Rootless podman has no other uid to run as, so keep-id is its equivalent of
+# docker's --user.
+user_args=(--user "$(id -u):$(id -g)")
+if [ "$PI_RUNTIME" = "podman" ] && [ "$(id -u)" != "0" ]; then
+  user_args=(--userns=keep-id)
+fi
+
+# Without this the mounts are unwritable on SELinux hosts.
+mount_flag=""
+if command -v getenforce >/dev/null 2>&1 && [ "$(getenforce 2>/dev/null || true)" = "Enforcing" ]; then
+  mount_flag=":Z"
 fi
 
 env_args=()
@@ -140,26 +163,24 @@ for key in "${ENV_KEYS[@]}"; do
   env_args+=(--env "$key")
 done
 
-docker rm -f "$PI_NAME" >/dev/null 2>&1 || true
+"$PI_RUNTIME" rm -f "$PI_NAME" >/dev/null 2>&1 || true
 
-# --user keeps files in the mounts owned by you; without it the container runs
-# as paseo (uid 1000) and paths are only writable when your host uid is 1000.
-docker run --detach \
+"$PI_RUNTIME" run --detach \
   --name "$PI_NAME" \
-  --user "$(id -u):$(id -g)" \
+  "${user_args[@]}" \
   "${env_args[@]}" \
   --publish "127.0.0.1:${PI_PORT}:6767" \
-  --volume "${PI_HOME}:/home/paseo" \
-  --volume "${PI_CODE}:${PI_CODE}" \
+  --volume "${PI_HOME}:/home/paseo${mount_flag}" \
+  --volume "${PI_CODE}:${PI_CODE}${mount_flag}" \
   "$PI_IMAGE" >/dev/null
 
-in_container() { docker exec "$PI_NAME" "$@"; }
+in_container() { "$PI_RUNTIME" exec "$PI_NAME" "$@"; }
 
 for _ in $(seq 1 40); do
   in_container true >/dev/null 2>&1 && break
   sleep 0.25
 done
-in_container true >/dev/null 2>&1 || die "container $PI_NAME did not stay up; inspect: docker logs $PI_NAME"
+in_container true >/dev/null 2>&1 || die "container $PI_NAME did not stay up; inspect: $PI_RUNTIME logs $PI_NAME"
 
 if [ -n "${PI_GIT_NAME:-}" ]; then in_container git config --global user.name "$PI_GIT_NAME"; fi
 if [ -n "${PI_GIT_EMAIL:-}" ]; then in_container git config --global user.email "$PI_GIT_EMAIL"; fi
@@ -179,16 +200,16 @@ for _ in $(seq 1 60); do
   if health; then ready=1; break; fi
   sleep 0.5
 done
-[ "$ready" = "1" ] || die "daemon did not answer on 127.0.0.1:${PI_PORT}; inspect: docker logs $PI_NAME"
+[ "$ready" = "1" ] || die "daemon did not answer on 127.0.0.1:${PI_PORT}; inspect: $PI_RUNTIME logs $PI_NAME"
 
-printf '\nPaseo + pi is up.\n\n'
+printf '\nPaseo + pi is up (%s).\n\n' "$PI_RUNTIME"
 printf '  Web UI    http://127.0.0.1:%s   (password: PASEO_PASSWORD in %s)\n' "$PI_PORT" "$PI_ENV"
 printf '  Projects  %s  ->  %s\n' "$PI_CODE" "$PI_CODE"
 printf '  Verify    ./verify.sh\n'
 if [ -n "${GITLAB_HOST:-}" ]; then
   if ! in_container glab auth status --hostname "$GITLAB_HOST" >/dev/null 2>&1; then
     printf '\nGitLab %s is not authenticated yet. One-time, interactive:\n' "$GITLAB_HOST"
-    printf '  docker exec -it %s glab auth login --hostname %s\n' "$PI_NAME" "$GITLAB_HOST"
+    printf '  %s exec -it %s glab auth login --hostname %s\n' "$PI_RUNTIME" "$PI_NAME" "$GITLAB_HOST"
   fi
 fi
 printf '\n'

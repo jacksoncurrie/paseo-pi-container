@@ -7,7 +7,7 @@ Your repositories are bind-mounted at their real host paths, so edits land on
 the host while the agent, its credentials and the daemon live in a throwaway
 container.
 
-A `Containerfile`, a `run.sh`, two config templates and a `verify.sh`.
+A `Dockerfile`, a `run.sh`, two config templates and a `verify.sh`.
 Everything secret or machine-specific lives outside the repo.
 
 ```
@@ -21,7 +21,9 @@ host                                           container (as you, uid mapped)
 
 ## Requirements
 
-- Docker Engine (or Docker Desktop) with `docker info` working.
+- A container runtime: Docker (default when it is installed and its daemon is
+  reachable) or Podman, rootless or not. Any other OCI CLI that understands
+  `docker run` flags works with `PI_RUNTIME=nerdctl` and friends.
 - A GitLab account and a personal access token (`api`, `write_repository`).
   HTTPS + token only — this setup installs no SSH keys and no SSH config.
 - A LiteLLM (or any OpenAI-compatible) relay and an API key. Optionally
@@ -63,11 +65,19 @@ identity every time. Run it as often as you like, with no cleanup in between.
 The container is **replaced** on each run, so any running agent is stopped;
 state in `$PI_HOME` survives.
 
+## Runtime
+
+`run.sh` uses Docker when its daemon answers, otherwise Podman, and does the
+runtime-specific bits for you: `--user "$(id -u):$(id -g)"` on Docker, rootless
+podman gets `--userns=keep-id`, and `:Z` is added to the mounts only when
+SELinux is enforcing. Set `PI_RUNTIME` to force one, or to try another CLI
+that takes docker flags (`nerdctl`, `podman-remote`, ...).
+
 ## Layout
 
 | Path | What |
 |---|---|
-| `Containerfile` | `FROM ghcr.io/getpaseo/paseo:<tag>`, adds `glab` (apt) and pi (npm), optional CA, ends as root |
+| `Dockerfile` | `FROM ghcr.io/getpaseo/paseo:<tag>`, adds `glab` (apt) and pi (npm), optional CA, ends as root |
 | `run.sh` | renders templates into `$PI_HOME`, builds if stale, runs the container, bootstraps git |
 | `verify.sh` | the acceptance checks, unattended, secrets never printed |
 | `pi.env.example` | every key, no values |
@@ -101,7 +111,8 @@ from that environment at request time.
 
 ### `run.sh` environment overrides
 
-`PI_NAME` (`paseo`), `PI_IMAGE` (`paseo-pi`), `PI_HOME`
+`PI_RUNTIME` (auto: `docker`, else `podman`), `PI_NAME` (`paseo`),
+`PI_IMAGE` (`paseo-pi`), `PI_HOME`
 (`~/.local/state/paseo-pi/home`), `PI_ENV` (`~/.config/paseo-pi/pi.env`),
 `PI_CODE` (`~/code`), `PI_PORT` (`6767`). Build args can be overridden with
 `PASEO_VERSION`, `PI_VERSION`, `CA_CERT_FILE`. `./run.sh --build` forces a
@@ -173,15 +184,15 @@ reverse them.
 - **`PASEO_VERSION` pinned (`v0.22.4`) instead of `latest`.** A predictable
   base; bump it deliberately. Set `PASEO_VERSION=latest` in the environment to
   revert.
-- **`--user "$(id -u):$(id -g)"` on `docker run`, without `--userns`.** You
-  run as yourself inside, so files in the mounts and the home volume belong to
-  you on any host uid; there is no userns map to explain. The image still ends
-  as root because the base entrypoint does its first-run volume setup as root
-  and then execs `gosu paseo`; with `--user` it skips that setup and execs
-  Node directly. Revert to the image's `paseo` (uid 1000) user if you only
-  ever run on a host where your uid is 1000.
-- **`run.sh` removes and recreates the container unconditionally** (`docker rm
-  -f` then `docker run --detach`). The simplest way to make "run it twice, no
+- **Run as yourself inside: `--user "$(id -u):$(id -g)"` on Docker,
+  `--userns=keep-id` on rootless Podman.** Files in the mounts and the home
+  volume belong to you on any host uid, so `docker exec` needs no `-u` flag.
+  The image still ends as root because the base entrypoint does its first-run
+  volume setup as root and then execs `gosu paseo`; with `--user` it skips
+  that setup and execs Node directly. Revert to the image's `paseo` (uid 1000)
+  user if you only ever run on a host where your uid is 1000.
+- **`run.sh` removes and recreates the container unconditionally** (`rm -f`
+  then `run --detach`). The simplest way to make "run it twice, no
   cleanup" true; state is in the volume. Revert to a start/exec check if you
   want agents to survive re-runs.
 - **No `daemon.hostnames` setting.** Paseo allows `localhost`, `*.localhost`
@@ -200,9 +211,8 @@ reverse them.
 - **Don't use `docker exec -u root`.** Files written as root in `/home/paseo`
   are owned by root and the daemon (running as you) may not be able to read or
   replace them. Plain `docker exec` already runs as you.
-- **SELinux hosts need `:Z` on the two `--volume` flags** in `run.sh`. Docker
-  relabels the mounted tree once on first run; add the suffix only on systems
-  where `getenforce` reports Enforcing.
+- **SELinux hosts:** `run.sh` adds `:Z` to both mounts when `getenforce`
+  reports Enforcing. That relabels the mounted tree once on first run.
 - **TTY-less git must work.** The daemon invokes git with no TTY, so a
   credential setup that only works interactively fails in use (and looks like a
   Paseo bug). `verify.sh` runs `git ls-remote` with `GIT_TERMINAL_PROMPT=0`
@@ -216,7 +226,7 @@ reverse them.
   mounted with — which includes your code directory and the relay key. Nothing
   here pre-trusts anything.
 - **The base image already contains `openssh-client`.** No SSH keys or config
-  are mounted; remove it in the `Containerfile` if your policy requires.
+  are mounted; remove it in the `Dockerfile` if your policy requires.
 - **`run.sh` stops running agents** because it replaces the container.
 
 ## Troubleshooting
@@ -233,17 +243,16 @@ reverse them.
 - **Relay 401** — wrong or expired virtual key.
 - **`models.json` invalid after render** — `run.sh` rejects it before starting;
   check `RELAY_BASE_URL` (it must end in `/v1`).
-- **`docker exec` says the container is not running** — `docker logs paseo`.
+- **container not running** — `docker logs paseo` (or `<runtime> logs paseo`).
 - **pi reports MCP server errors** — check the mount exists on your relay
   (`/<name>/mcp`), then remove the entries you do not use from
   `templates/mcp.json.in` and re-run `./run.sh`.
 - **`date: illegal option` on macOS** — the staleness check silently treats
-  the image as current; use `./run.sh --build` after editing the
-  `Containerfile`.
+  the image as current; use `./run.sh --build` after editing the `Dockerfile`.
 
 ## Platform notes
 
-Linux-first. Docker Desktop on macOS runs containers in a VM: the "same
+Linux-first. Docker Desktop / Podman machine on macOS runs containers in a VM: the "same
 absolute path" property breaks (host `~/code` is not the container's `~/code`),
 so git worktree paths and `PASEO_SOURCE_CHECKOUT_PATH` will not line up and the
 setup/teardown hooks that rely on them are unreliable. Windows/WSL is untested.

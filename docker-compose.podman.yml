@@ -1,5 +1,0 @@
-services:
-  paseo:
-    userns_mode: keep-id
-x-podman:
-  in_pod: false

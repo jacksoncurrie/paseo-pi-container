@@ -12,7 +12,6 @@ the container can be thrown away without losing your repos.
 
 <p>
 <img src="https://img.shields.io/badge/Docker-compose-2496ED?logo=docker&logoColor=white" alt="Docker">
-<img src="https://img.shields.io/badge/Podman-compose-892CA0?logo=podman&logoColor=white" alt="Podman">
 <img src="https://img.shields.io/badge/GitLab-HTTPS%20%2B%20token-FC6D26?logo=gitlab&logoColor=white" alt="GitLab">
 <img src="https://img.shields.io/badge/LiteLLM-relay-1E88E5" alt="LiteLLM">
 </p>
@@ -82,9 +81,6 @@ will fail the same way.
 
 ## Notes
 
-- **Podman (rootless):** the `user:` field only does the right thing on Docker.
-  With podman-compose use the override so your uid is mapped 1:1:
-  `podman-compose -f docker-compose.yml -f docker-compose.podman.yml --env-file ~/.config/paseo-pi/pi.env up -d`.
 - **SELinux** hosts: add `:Z` to the two repo/home `volumes:` entries in
   `docker-compose.yml` (`getenforce` prints `Enforcing`).
 - **Linux only.** Docker Desktop on macOS runs in a VM, so the same-absolute-path
@@ -108,7 +104,6 @@ will fail the same way.
 |---|---|
 | `Dockerfile` | Paseo image + `glab` + `pi`, optionally an internal CA |
 | `docker-compose.yml` | one service: mounts, port, env, `user` |
-| `docker-compose.podman.yml` | rootless-Podman override (`userns_mode: keep-id`) |
 | `pi.env.example` | env keys (secrets live in `~/.config/paseo-pi/`, never here) |
 | `models.json.example` | pi provider for the relay |
 | `mcp.json.example` | pi MCP servers via the relay's per-server mounts |

@@ -18,7 +18,8 @@
           "name": "DeepSeek V4.1 Flash",
           "reasoning": true,
           "input": [
-            "text"
+            "text",
+            "image"
           ],
           "contextWindow": 1048576,
           "maxTokens": 32768
@@ -28,7 +29,8 @@
           "name": "Kimi K3.1 Pro",
           "reasoning": true,
           "input": [
-            "text"
+            "text",
+            "image"
           ],
           "contextWindow": 262144,
           "maxTokens": 32768
@@ -38,7 +40,8 @@
           "name": "Qwen4 35B A3B",
           "reasoning": true,
           "input": [
-            "text"
+            "text",
+            "image"
           ],
           "contextWindow": 1048576,
           "maxTokens": 32768

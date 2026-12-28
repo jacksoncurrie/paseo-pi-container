@@ -20,7 +20,8 @@ host                                             container (as you, uid mapped)
 ## Requirements
 
 - Docker with Compose v2 (`docker compose version`), or Podman (`podman
-  compose` works the same way; set `COMPOSE="podman compose"` for `verify.sh`).
+  compose` works the same way — substitute it for `docker compose` in the
+  commands below).
 - A GitLab account and a personal access token (`api`, `write_repository`).
   HTTPS + token only — this setup installs no SSH keys and no SSH config.
 - A LiteLLM (or any OpenAI-compatible) relay and an API key. Optionally
@@ -57,14 +58,20 @@ Authenticate GitLab once, interactively (the token stays in the home volume):
 docker compose --env-file ~/.config/paseo-pi/pi.env exec paseo glab auth login --hostname gitlab.example.com
 ```
 
-Then run the acceptance checks:
+## Checking it works
 
 ```bash
-./verify.sh
+curl -sS http://127.0.0.1:6767/api/health
+docker compose --env-file ~/.config/paseo-pi/pi.env exec paseo pi --version
+docker compose --env-file ~/.config/paseo-pi/pi.env exec paseo env GIT_TERMINAL_PROMPT=0 git ls-remote https://gitlab.example.com/group/repo.git
 ```
 
-Day to day: `docker compose --env-file ~/.config/paseo-pi/pi.env logs -f paseo`,
-`... down`. State in `$PI_HOME` survives.
+The last one matters: Paseo runs git with no TTY, so if that succeeds your
+GitLab auth is right; if it hangs or asks for a password the daemon will fail
+the same way. Anything else: `docker compose --env-file ~/.config/paseo-pi/pi.env logs -f paseo`.
+
+To stop it: `docker compose --env-file ~/.config/paseo-pi/pi.env down`. State
+in `$PI_HOME` survives.
 
 ## Layout
 
@@ -72,7 +79,6 @@ Day to day: `docker compose --env-file ~/.config/paseo-pi/pi.env logs -f paseo`,
 |---|---|
 | `Dockerfile` | `FROM ghcr.io/getpaseo/paseo:<tag>`, adds `glab` (apt) and pi (npm), optional CA, ends as root |
 | `docker-compose.yml` | one service: mounts, port, env file, `user`, `env_file` |
-| `verify.sh` | the acceptance checks, unattended, secrets never printed |
 | `pi.env.example` | every env key, no values |
 | `models.json.example` | pi provider for the relay (copy, edit URL + models) |
 | `mcp.json.example` | pi MCP servers via the relay's per-server mounts |
@@ -97,7 +103,6 @@ Values may be quoted.
 | `CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET` | no, both or neither | Cloudflare Access headers |
 | `GITLAB_HOST` | for GitLab | hostname only; Paseo infers the forge from `origin` |
 | `PI_UID`, `PI_GID` | yes (`id -u`, `id -g`) | compose `user:` so mounted files belong to you |
-| `PI_TEST_REPO`, `PI_TEST_MCP_SERVERS` | no | enable the git / MCP checks in `verify.sh` |
 | `PI_PORT` | no | host port (default 6767) |
 | `NODE_EXTRA_CA_CERTS` | if internal CA | path inside the container to the installed CA |
 
@@ -191,8 +196,7 @@ reverse them.
   it only where `getenforce` reports `Enforcing`.
 - **TTY-less git must work.** The daemon invokes git with no TTY, so a
   credential setup that only works interactively fails in use (and looks like a
-  Paseo bug). `verify.sh` runs `git ls-remote` with `GIT_TERMINAL_PROMPT=0`
-  for exactly this reason.
+  Paseo bug). Test it with `GIT_TERMINAL_PROMPT=0` on the exec (see Checking it works).
 - **`origin` must be the GitLab remote.** Paseo infers the forge from it, and
   only trusts a self-hosted host once `glab auth status` knows it.
 - **`--pr-number` is the MR number**; pass `--forge gitlab` only when
@@ -241,8 +245,7 @@ is untested.
 
 Secrets live only in `pi.env` (mode 600, outside the repo) and in the mounted
 config files as `${VAR}` placeholders that pi resolves from the environment at
-request time, so no secret value is written to disk. `verify.sh` scans tracked
-content for live secret values. Do not commit `pi.env`; `.gitignore` covers the
+request time, so no secret value is written to disk. Do not commit `pi.env`; `.gitignore` covers the
 usual shapes but the rule is simply "no secrets in git".
 
 ## License

@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-ARG PASEO_VERSION=v0.22.4
+ARG PASEO_VERSION=0.22.4
 FROM ghcr.io/getpaseo/paseo:${PASEO_VERSION}
 
 USER root

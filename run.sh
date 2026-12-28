@@ -1,10 +1,6 @@
 #!/usr/bin/env bash
-# Launch (or recreate) the Paseo + pi container. Idempotent: run it as often as
-# you like. Everything stateful lives in $PI_HOME; the container itself is
-# disposable and is recreated on every run.
-#
-# Environment overrides: PI_NAME PI_IMAGE PI_HOME PI_ENV PI_CODE PI_PORT
 # Usage: ./run.sh [--build] [--help]
+# Overrides: PI_NAME PI_IMAGE PI_HOME PI_ENV PI_CODE PI_PORT
 set -euo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -16,26 +12,21 @@ PI_ENV=${PI_ENV:-$HOME/.config/paseo-pi/pi.env}
 PI_CODE=${PI_CODE:-$HOME/code}
 PI_PORT=${PI_PORT:-6767}
 
-usage() {
-  sed -n '2,7p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
-}
+die() { printf 'run.sh: %s\n' "$*" >&2; exit 1; }
 
 FORCE_BUILD=0
 for arg in "$@"; do
   case "$arg" in
     --build) FORCE_BUILD=1 ;;
-    -h|--help) usage; exit 0 ;;
-    *) printf 'run.sh: unknown argument: %s\n' "$arg" >&2; exit 2 ;;
+    -h|--help) sed -n '2,3p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) die "unknown argument: $arg" ;;
   esac
 done
 
-die() { printf 'run.sh: %s\n' "$*" >&2; exit 1; }
-
 mtime_of() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || echo 0; }
 
-command -v podman >/dev/null || die "podman is not installed"
+command -v docker >/dev/null || die "docker is not installed"
 
-# --- secrets file ---------------------------------------------------------
 [ -f "$PI_ENV" ] || die "missing $PI_ENV (copy pi.env.example there, chmod 600, fill it in)"
 perm=$(stat -c '%a' "$PI_ENV" 2>/dev/null || stat -f '%Lp' "$PI_ENV" 2>/dev/null || echo unknown)
 case "$perm" in
@@ -43,11 +34,8 @@ case "$perm" in
   *) die "$PI_ENV is mode $perm; it holds every secret. Run: chmod 600 $PI_ENV" ;;
 esac
 
-# Parse pi.env instead of sourcing it, so values may contain spaces and the
-# file can never execute anything. Keys are collected and handed to the
-# container with `--env KEY` (value from this process's env) rather than
-# `--env-file`: that way quoted values are normalised in one place and there is
-# no second copy of the secrets on disk.
+# Parsed rather than sourced: values may contain spaces, and the same values
+# must reach the container via --env KEY without a second copy on disk.
 ENV_KEYS=()
 parse_env_file() {
   local file=$1 line key val
@@ -65,7 +53,6 @@ parse_env_file() {
       \"*\") val=${val#\"}; val=${val%\"} ;;
       \'*\') val=${val#\'}; val=${val%\'} ;;
     esac
-    # trim trailing whitespace
     val=${val%"${val##*[![:space:]]}"}
     export "$key=$val"
     ENV_KEYS+=("$key")
@@ -83,6 +70,7 @@ case "$RELAY_BASE_URL" in
 esac
 MCP_BASE=${RELAY_BASE_URL%/v1}
 
+CF_BLOCK=""
 if [ -n "${CF_ACCESS_CLIENT_ID:-}" ] || [ -n "${CF_ACCESS_CLIENT_SECRET:-}" ]; then
   if [ -z "${CF_ACCESS_CLIENT_ID:-}" ] || [ -z "${CF_ACCESS_CLIENT_SECRET:-}" ]; then
     die "set BOTH CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET, or neither"
@@ -90,15 +78,8 @@ if [ -n "${CF_ACCESS_CLIENT_ID:-}" ] || [ -n "${CF_ACCESS_CLIENT_SECRET:-}" ]; t
   CF_BLOCK=$(printf '%s\n%s' \
     '        "CF-Access-Client-Id": "${CF_ACCESS_CLIENT_ID}",' \
     '        "CF-Access-Client-Secret": "${CF_ACCESS_CLIENT_SECRET}",')
-else
-  CF_BLOCK=""
 fi
 
-# --- render config templates into the home volume -------------------------
-# pi interpolates ${VAR} in apiKey and header values, but NOT in baseUrl or
-# url, and Cloudflare Access is optional -- so the non-secret shape is rendered
-# here with awk while the ${VAR} placeholders are left for pi to resolve at
-# request time. Secrets therefore never land in a file.
 render_file() {
   local src=$1 dst=$2
   mkdir -p "$(dirname "$dst")"
@@ -119,6 +100,7 @@ validate_json() {
 
 render_config() {
   mkdir -p "$PI_HOME/.pi/agent" "$PI_CODE"
+  # pi expands ${VAR} in apiKey and header values but not in baseUrl/url.
   render_file "$SCRIPT_DIR/templates/models.json.in" "$PI_HOME/.pi/agent/models.json"
   render_file "$SCRIPT_DIR/templates/mcp.json.in" "$PI_HOME/.pi/agent/mcp.json"
   validate_json "$PI_HOME/.pi/agent/models.json" || die "rendered models.json is not valid JSON (check RELAY_BASE_URL)"
@@ -128,14 +110,13 @@ render_config() {
 render_config
 if [ "${PI_RENDER_ONLY:-0}" = "1" ]; then exit 0; fi
 
-# --- build image when missing or stale ------------------------------------
 need_build=0
-if ! podman image exists "$PI_IMAGE" >/dev/null 2>&1; then
+if ! docker image inspect "$PI_IMAGE" >/dev/null 2>&1; then
   need_build=1
 elif [ "$FORCE_BUILD" = "1" ]; then
   need_build=1
 else
-  img_created=$(podman image inspect --format '{{.Created}}' "$PI_IMAGE" 2>/dev/null || true)
+  img_created=$(docker image inspect --format '{{.Created}}' "$PI_IMAGE" 2>/dev/null || true)
   img_ts=0
   [ -n "$img_created" ] && img_ts=$(date -d "$img_created" +%s 2>/dev/null || echo 0)
   if [ "$img_ts" != "0" ] && [ "$(mtime_of "$SCRIPT_DIR/Containerfile")" -gt "$img_ts" ]; then
@@ -144,8 +125,8 @@ else
 fi
 
 if [ "$need_build" = "1" ]; then
-  printf 'Building %s (first run, or Containerfile changed)...\n' "$PI_IMAGE"
-  podman build \
+  printf 'Building %s...\n' "$PI_IMAGE"
+  docker build \
     --tag "$PI_IMAGE" \
     --build-arg "CA_CERT_FILE=${CA_CERT_FILE:-}" \
     --build-arg "PI_VERSION=${PI_VERSION:-1.12.0}" \
@@ -154,55 +135,43 @@ if [ "$need_build" = "1" ]; then
     "$SCRIPT_DIR"
 fi
 
-# --- run ------------------------------------------------------------------
-# --userns=keep-id:uid=1000,gid=1000 maps your host uid to the container's
-# `paseo` (uid 1000), so files written inside land owned by you on the host
-# and no root-owned config can appear. The image ends as root so the base
-# entrypoint can do its volume setup and drop to paseo itself.
-# :Z is SELinux-only; it relabels the tree once on first run.
 env_args=()
 for key in "${ENV_KEYS[@]}"; do
   env_args+=(--env "$key")
 done
 
-podman run --detach \
+docker rm -f "$PI_NAME" >/dev/null 2>&1 || true
+
+# --user keeps files in the mounts owned by you; without it the container runs
+# as paseo (uid 1000) and paths are only writable when your host uid is 1000.
+docker run --detach \
   --name "$PI_NAME" \
-  --replace \
-  --userns=keep-id:uid=1000,gid=1000 \
+  --user "$(id -u):$(id -g)" \
   "${env_args[@]}" \
   --publish "127.0.0.1:${PI_PORT}:6767" \
-  --volume "${PI_HOME}:/home/paseo:Z" \
-  --volume "${PI_CODE}:${PI_CODE}:Z" \
+  --volume "${PI_HOME}:/home/paseo" \
+  --volume "${PI_CODE}:${PI_CODE}" \
   "$PI_IMAGE" >/dev/null
 
-exec_as_paseo() { podman exec -u paseo "$PI_NAME" "$@"; }
+in_container() { docker exec "$PI_NAME" "$@"; }
 
 for _ in $(seq 1 40); do
-  exec_as_paseo true >/dev/null 2>&1 && break
+  in_container true >/dev/null 2>&1 && break
   sleep 0.25
 done
-exec_as_paseo true >/dev/null 2>&1 || die "container $PI_NAME did not stay up; inspect: podman logs $PI_NAME"
+in_container true >/dev/null 2>&1 || die "container $PI_NAME did not stay up; inspect: docker logs $PI_NAME"
 
-# --- idempotent git bootstrap --------------------------------------------
-if [ -n "${PI_GIT_NAME:-}" ]; then
-  exec_as_paseo git config --global user.name "$PI_GIT_NAME"
-fi
-if [ -n "${PI_GIT_EMAIL:-}" ]; then
-  exec_as_paseo git config --global user.email "$PI_GIT_EMAIL"
-fi
+if [ -n "${PI_GIT_NAME:-}" ]; then in_container git config --global user.name "$PI_GIT_NAME"; fi
+if [ -n "${PI_GIT_EMAIL:-}" ]; then in_container git config --global user.email "$PI_GIT_EMAIL"; fi
 if [ -n "${GITLAB_HOST:-}" ]; then
-  # HTTPS + token only: no SSH keys, no SSH config. glab holds the token; git
-  # asks glab for it. `glab auth git-credential` works with no TTY, which is
-  # how the daemon invokes git.
-  exec_as_paseo git config --global "credential.https://${GITLAB_HOST}.helper" '!glab auth git-credential'
+  in_container git config --global "credential.https://${GITLAB_HOST}.helper" '!glab auth git-credential'
 fi
 
-# --- wait for HTTP ready --------------------------------------------------
 health() {
   if command -v curl >/dev/null 2>&1; then
     curl -fsS --max-time 2 "http://127.0.0.1:${PI_PORT}/api/health" >/dev/null 2>&1
   else
-    exec_as_paseo curl -fsS --max-time 2 "http://127.0.0.1:6767/api/health" >/dev/null 2>&1
+    in_container curl -fsS --max-time 2 "http://127.0.0.1:6767/api/health" >/dev/null 2>&1
   fi
 }
 ready=0
@@ -210,17 +179,16 @@ for _ in $(seq 1 60); do
   if health; then ready=1; break; fi
   sleep 0.5
 done
-[ "$ready" = "1" ] || die "daemon did not answer on 127.0.0.1:${PI_PORT}; inspect: podman logs $PI_NAME"
+[ "$ready" = "1" ] || die "daemon did not answer on 127.0.0.1:${PI_PORT}; inspect: docker logs $PI_NAME"
 
-# --- report ---------------------------------------------------------------
 printf '\nPaseo + pi is up.\n\n'
 printf '  Web UI    http://127.0.0.1:%s   (password: PASEO_PASSWORD in %s)\n' "$PI_PORT" "$PI_ENV"
 printf '  Projects  %s  ->  %s\n' "$PI_CODE" "$PI_CODE"
 printf '  Verify    ./verify.sh\n'
 if [ -n "${GITLAB_HOST:-}" ]; then
-  if ! exec_as_paseo glab auth status --hostname "$GITLAB_HOST" >/dev/null 2>&1; then
+  if ! in_container glab auth status --hostname "$GITLAB_HOST" >/dev/null 2>&1; then
     printf '\nGitLab %s is not authenticated yet. One-time, interactive:\n' "$GITLAB_HOST"
-    printf '  podman exec -it -u paseo %s glab auth login --hostname %s\n' "$PI_NAME" "$GITLAB_HOST"
+    printf '  docker exec -it %s glab auth login --hostname %s\n' "$PI_NAME" "$GITLAB_HOST"
   fi
 fi
 printf '\n'

@@ -1,28 +1,27 @@
 # paseo-pi-container
 
-A disposable, rootless-Podman container that runs the [Paseo](https://paseo.sh)
-daemon with the [pi](https://pi.dev) coding agent, wired to a self-hosted
-GitLab over HTTPS + token and to a LiteLLM relay (optionally behind Cloudflare
-Access). Your repositories are bind-mounted at their real host paths, so edits
-land on the host while the agent, its credentials and the daemon live in a
-throwaway user namespace.
+A disposable Docker container that runs the [Paseo](https://paseo.sh) daemon
+with the [pi](https://pi.dev) coding agent, wired to a self-hosted GitLab over
+HTTPS + token and to a LiteLLM relay (optionally behind Cloudflare Access).
+Your repositories are bind-mounted at their real host paths, so edits land on
+the host while the agent, its credentials and the daemon live in a throwaway
+container.
 
-Three tracked files' worth of idea in practice: a `Containerfile`, a `run.sh`,
-and two config templates. Everything secret or machine-specific lives outside
-the repo.
+A `Containerfile`, a `run.sh`, two config templates and a `verify.sh`.
+Everything secret or machine-specific lives outside the repo.
 
 ```
-host (rootless podman)                       container (uid 1000 = paseo)
+host                                           container (as you, uid mapped)
 ~/.local/state/paseo-pi/home  ──/home/paseo──▶  ~/.paseo          daemon state
-                                                 ~/.pi/agent      pi models + mcp config
-                                                 ~/.config/glab-cli  glab token (yours)
+                                                ~/.pi/agent      pi models + mcp config
+                                                ~/.config/glab-cli  glab token (yours)
 ~/code                        ──same path────▶  ~/code            your repos
 127.0.0.1:6767                ──published───▶  0.0.0.0:6767      web UI + API + ws
 ```
 
 ## Requirements
 
-- Linux host with rootless Podman ≥ 4 (`podman info` works without sudo).
+- Docker Engine (or Docker Desktop) with `docker info` working.
 - A GitLab account and a personal access token (`api`, `write_repository`).
   HTTPS + token only — this setup installs no SSH keys and no SSH config.
 - A LiteLLM (or any OpenAI-compatible) relay and an API key. Optionally
@@ -50,7 +49,7 @@ Authenticate GitLab once, interactively (the token stays in the container's
 home volume):
 
 ```bash
-podman exec -it -u paseo paseo glab auth login --hostname gitlab.example.com
+docker exec -it paseo glab auth login --hostname gitlab.example.com
 ```
 
 Then run the acceptance checks:
@@ -59,10 +58,10 @@ Then run the acceptance checks:
 ./verify.sh
 ```
 
-`run.sh` is idempotent: it renders config, (re)creates the container and sets
-git identity every time. Run it as often as you like, with no cleanup in
-between. The container is **replaced** on each run, so any running agent is
-stopped; state in `$PI_HOME` survives.
+`run.sh` is idempotent: it renders config, replaces the container and sets git
+identity every time. Run it as often as you like, with no cleanup in between.
+The container is **replaced** on each run, so any running agent is stopped;
+state in `$PI_HOME` survives.
 
 ## Layout
 
@@ -82,10 +81,11 @@ stopped; state in `$PI_HOME` survives.
 
 ### `~/.config/paseo-pi/pi.env` (secret, mode 600, outside the repo)
 
-Plain `KEY=value` lines — no quotes, no spaces around `=`. `run.sh` sources it
-(so the names must be valid shell identifiers) and also passes it to the
-container with `--env-file`, which is how pi resolves `${LITELLM_API_KEY}` and
-the Cloudflare headers at request time.
+Plain `KEY=value` lines, `#` comments allowed, values may be quoted. `run.sh`
+parses the file (it does not source it) and passes each key to the container
+with `--env KEY`, so values with spaces are safe and no copy of the file is
+written elsewhere. pi resolves `${LITELLM_API_KEY}` and the Cloudflare headers
+from that environment at request time.
 
 | Key | Required | Used by |
 |---|---|---|
@@ -147,10 +147,11 @@ relay has no MCP mounts, empty the `mcpServers` object.
 ### Internal CA
 
 Put the PEM in `ca/` and build with `CA_CERT_FILE=your-ca.crt` (either as a
-`run.sh` env var or `podman build --build-arg`). The certificate goes into the
-OS trust store, which git and glab (Go) read. Node ignores the OS store, so
-also set `NODE_EXTRA_CA_CERTS=/usr/local/share/ca-certificates/internal-ca.crt`
-in `pi.env` — one file, both consumers.
+`run.sh` env var or `docker build --build-arg`). The certificate goes into the
+OS trust store, which git, glab (Go) and Node read. If your Node version is
+older than the one that reads the OS store, also set
+`NODE_EXTRA_CA_CERTS=/usr/local/share/ca-certificates/internal-ca.crt` in
+`pi.env` — one file, both mechanisms.
 
 ## Deviations
 
@@ -168,34 +169,40 @@ reverse them.
   interpolating `baseUrl` and supports conditional blocks.
 - **`glab` from Debian trixie apt instead of a pinned release tarball per
   arch.** Debian ships glab for amd64 and arm64. Revert if the base image moves
-  to a suite without a `glab` package and you cannot wait for it.
+  to a suite without a `glab` package.
 - **`PASEO_VERSION` pinned (`v0.22.4`) instead of `latest`.** A predictable
   base; bump it deliberately. Set `PASEO_VERSION=latest` in the environment to
   revert.
-- **`--userns=keep-id:uid=1000,gid=1000`, image ends as root, no `--user`
-  flag.** The host uid maps to container uid 1000, which *is* the `paseo`
-  user, so every file written in the volume or the repo mount is yours and no
-  root-owned config can appear. The image still ends as root because the base
-  entrypoint does its first-run volume setup as root and then execs `gosu
-  paseo`. Revert to `--user` only if you replace the entrypoint.
-- **`run.sh` recreates the container unconditionally** (`podman run --replace`).
-  The simplest way to make "run it twice, no cleanup" true; state is in the
-  volume. Revert to a start/exec check if you want agents to survive re-runs.
+- **`--user "$(id -u):$(id -g)"` on `docker run`, without `--userns`.** You
+  run as yourself inside, so files in the mounts and the home volume belong to
+  you on any host uid; there is no userns map to explain. The image still ends
+  as root because the base entrypoint does its first-run volume setup as root
+  and then execs `gosu paseo`; with `--user` it skips that setup and execs
+  Node directly. Revert to the image's `paseo` (uid 1000) user if you only
+  ever run on a host where your uid is 1000.
+- **`run.sh` removes and recreates the container unconditionally** (`docker rm
+  -f` then `docker run --detach`). The simplest way to make "run it twice, no
+  cleanup" true; state is in the volume. Revert to a start/exec check if you
+  want agents to survive re-runs.
 - **No `daemon.hostnames` setting.** Paseo allows `localhost`, `*.localhost`
   and all IPs by default, which covers `127.0.0.1:6767`. Only needed if you put
   a hostname or tunnel in front.
 - **No aggregate `/mcp` in pi's config.** Per-server mounts only, for the
   catalog timeout reason above.
-- **One CA install, two mechanisms.** `update-ca-certificates` for git/glab,
-  `NODE_EXTRA_CA_CERTS` for Node. Revert when Node reads the OS trust store.
+- **One CA file, two mechanisms.** `update-ca-certificates` for git/glab,
+  `NODE_EXTRA_CA_CERTS` when needed for Node. Revert when Node reads the OS
+  trust store.
 - **MCP config rendered from the repo.** Keeps pi config as code and in one
   place, at the cost of `run.sh` overwriting hand edits inside the container.
 
 ## Gotchas
 
-- **Every exec as `-u paseo`.** Root-owned files in `/home/paseo` are ignored
-  by the daemon. The image's entrypoint drops privileges for the daemon, but
-  `podman exec` does not.
+- **Don't use `docker exec -u root`.** Files written as root in `/home/paseo`
+  are owned by root and the daemon (running as you) may not be able to read or
+  replace them. Plain `docker exec` already runs as you.
+- **SELinux hosts need `:Z` on the two `--volume` flags** in `run.sh`. Docker
+  relabels the mounted tree once on first run; add the suffix only on systems
+  where `getenforce` reports Enforcing.
 - **TTY-less git must work.** The daemon invokes git with no TTY, so a
   credential setup that only works interactively fails in use (and looks like a
   Paseo bug). `verify.sh` runs `git ls-remote` with `GIT_TERMINAL_PROMPT=0`
@@ -204,8 +211,6 @@ reverse them.
   only trusts a self-hosted host once `glab auth status` knows it.
 - **`--pr-number` is the MR number**; pass `--forge gitlab` only when
   inference fails.
-- **`:Z` is SELinux-only.** It relabels the mounted tree once on first run.
-  Drop it on non-SELinux hosts if podman complains.
 - **The pi trust prompt is per-repo and is not a sandbox.** Trusting a project
   lets its extensions and settings run with access to what the container is
   mounted with — which includes your code directory and the relay key. Nothing
@@ -218,26 +223,29 @@ reverse them.
 
 - **`403 Host not allowed`** — you are reaching the daemon by a hostname
   outside its allowlist (not localhost, `*.localhost` or an IP). Add it:
-  `podman exec -u paseo paseo paseo daemon config set daemon.hostnames '[".example.com"]'`
+  `docker exec paseo paseo daemon config set daemon.hostnames '["example.com"]'`
   then re-run `./run.sh`.
 - **Blank page or 404 at `/`** — the bundled web UI is disabled. The official
-  Docker image sets `PASEO_WEB_UI_ENABLED=true`; check
-  `podman exec paseo env | grep PASEO_WEB_UI`.
+  image sets `PASEO_WEB_UI_ENABLED=true`; check
+  `docker exec paseo env | grep PASEO_WEB_UI`.
 - **Relay 403 with a valid key** — the request reached Cloudflare Access
   without a service token. Set both `CF_ACCESS_*` keys and re-run `./run.sh`.
 - **Relay 401** — wrong or expired virtual key.
 - **`models.json` invalid after render** — `run.sh` rejects it before starting;
   check `RELAY_BASE_URL` (it must end in `/v1`).
-- **`podman exec` says the container is not running** — `podman logs paseo`.
+- **`docker exec` says the container is not running** — `docker logs paseo`.
 - **pi reports MCP server errors** — check the mount exists on your relay
   (`/<name>/mcp`), then remove the entries you do not use from
   `templates/mcp.json.in` and re-run `./run.sh`.
+- **`date: illegal option` on macOS** — the staleness check silently treats
+  the image as current; use `./run.sh --build` after editing the
+  `Containerfile`.
 
 ## Platform notes
 
-Linux-first. Rootless Podman on macOS runs in a VM: the "same absolute path"
-property breaks (host `~/code` is not the container's `~/code`), so git
-worktree paths and `PASEO_SOURCE_CHECKOUT_PATH` will not line up and the
+Linux-first. Docker Desktop on macOS runs containers in a VM: the "same
+absolute path" property breaks (host `~/code` is not the container's `~/code`),
+so git worktree paths and `PASEO_SOURCE_CHECKOUT_PATH` will not line up and the
 setup/teardown hooks that rely on them are unreliable. Windows/WSL is untested.
 
 ## Security
